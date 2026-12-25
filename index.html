@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KcEyIoSGQctOYpTrH2FL3+lRDD1aICTWS5aBoafIbQE='; style-src 'sha256-TM73uwIUpY77kY9U7LGFsNVDQ4hdNLxjTnEsofZu6R8='; img-src data: https://covers.openlibrary.org https://books.google.com https://archive.org https://*.archive.org; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A book for your Spine shelf</title>
+<link rel="icon" href="data:,">
+<style>
+html{color-scheme:light;background:#E6F0FD;color:#172C4D;font-family:"Space Grotesk",system-ui,sans-serif}
+body{margin:0;padding:32px 22px;display:flex;justify-content:center}
+main{width:100%;max-width:360px;text-align:center}
+h1{font-size:38px;letter-spacing:-1.5px;margin:0 0 24px}
+h2{font-size:24px;margin:0 0 6px;overflow-wrap:anywhere}
+p{line-height:1.5;margin:0 0 12px;overflow-wrap:anywhere}
+.card{background:#F6F9FF;border-radius:20px;padding:24px 20px;margin-bottom:20px}
+.who{color:#24549F;font-weight:600}
+.muted{color:#5A6B85;font-size:14px}
+img{max-width:120px;max-height:180px;border-radius:6px;margin-bottom:16px}
+a{color:#24549F}
+.button{display:block;background:#24549F;color:#fff;border-radius:999px;padding:15px;font-weight:700;text-decoration:none;margin-bottom:8px}
+.plain{display:inline-block;padding:14px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Spine</h1>
+<noscript><p>Turn on JavaScript to see the book, or open the link on a phone that has Spine.</p></noscript>
+<section id="book" hidden>
+<div class="card">
+<img id="cover" alt="" hidden>
+<p class="who" id="who"></p>
+<h2 id="title" dir="auto"></h2>
+<p id="author" class="muted" dir="auto"></p>
+</div>
+<a class="button" id="open">Open in Spine</a>
+<a class="plain" id="fallback">Button not working? Try this link</a>
+<p id="noapp" class="card" role="status" hidden>Spine didn’t open. It may not be installed on this phone, or this window can’t open apps.</p>
+<p>Nothing happened? Open this page in your browser (⋮ menu), then try again.</p>
+<p class="muted">Don’t have Spine yet? It is an Android app that isn’t published in a store. Ask the friend who sent this how to get it, then open the link again.</p>
+</section>
+<section id="missing" hidden>
+<div class="card">
+<h2>No book here</h2>
+<p>This page shows a book that a friend suggests. Open the full link they sent you.</p>
+</div>
+</section>
+<section id="broken" hidden>
+<div class="card">
+<h2>This link is damaged</h2>
+<p>Part of it may have been cut off. Ask your friend to send it again.</p>
+</div>
+</section>
+</main>
+<script>
+(function () {
+  'use strict';
+  // The book is in the part after '#', which is never sent to our page's server.
+  var banned = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ud800-\udfff\u{e0000}-\u{e007f}]/u;
+  var nothingToSee = /^[\s\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200c\u200d\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0100}-\u{e01ef}]*$/u;
+
+  function clean(value, max) {
+    if (typeof value !== 'string') return '';
+    var kept = Array.from(value.replace(/[\t\n\r\u2028\u2029]/g, ' '))
+      .filter(function (c) { return !banned.test(c); }).join('');
+    var short = Array.from(kept.replace(/\s+/g, ' ').trim()).slice(0, max).join('').trim();
+    return nothingToSee.test(short) ? '' : short;
+  }
+
+  function cover(value) {
+    if (typeof value !== 'string' || value.length > 300 || !/^[\x21-\x5b\x5d-\x7e]+$/.test(value)) return '';
+    try {
+      var u = new URL(value);
+      var host = u.hostname;
+      var ok = u.protocol === 'https:' && !u.username && !u.password && !u.port &&
+        (host === 'covers.openlibrary.org' || host === 'books.google.com');
+      return ok ? u.href : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function decode(payload) {
+    if (payload.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(payload)) return null;
+    try {
+      var binary = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+      var bytes = Uint8Array.from(binary, function (c) { return c.charCodeAt(0); });
+      var data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      if (!data || Array.isArray(data) || data.v !== 1) return null;
+      var title = clean(data.t, 200);
+      if (!title) return null;
+      return { title: title, author: clean(data.a, 200), sender: clean(data.s, 40), cover: cover(data.c) };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function el(id) { return document.getElementById(id); }
+
+  function show() {
+    // '.noapp' is added by the fallback address below, when Android found no Spine.
+    var fragment = location.hash.slice(1);
+    var payload = fragment.replace(/\.noapp$/, '');
+    el('noapp').hidden = payload === fragment;
+    var book = payload ? decode(payload) : null;
+    el('book').hidden = !book;
+    el('missing').hidden = !!payload;
+    el('broken').hidden = !payload || !!book;
+    if (!book) return;
+
+    el('who').textContent = (book.sender || 'A friend') + ' suggests';
+    el('title').textContent = book.title;
+    el('author').textContent = book.author;
+
+    var img = el('cover');
+    img.hidden = true;
+    img.removeAttribute('src');
+    if (book.cover) {
+      img.onload = function () { img.hidden = false; };
+      img.src = book.cover;
+    }
+
+    // An intent: URL keeps '#' for itself, so the book goes in the query here.
+    // Android turns this into spine://book?d=... inside the phone; nothing is requested.
+    var intent = 'intent://book?d=' + payload + '#Intent;scheme=spine;package=com.spine;';
+    // Without a fallback, Chrome would send people without the app to a store page that isn't there.
+    if (location.protocol === 'https:') {
+      intent += 'S.browser_fallback_url=' +
+        encodeURIComponent(location.origin + location.pathname + '#' + payload + '.noapp') + ';';
+    }
+    var android = /Android/i.test(navigator.userAgent);
+    el('open').href = android ? intent + 'end' : 'spine://book#' + payload;
+    el('fallback').href = 'spine://book#' + payload;
+  }
+
+  // If this page is still in front a moment later, say so instead of looking dead.
+  function watch() {
+    setTimeout(function () {
+      if (!document.hidden) el('noapp').hidden = false;
+    }, 1500);
+  }
+
+  el('open').addEventListener('click', watch);
+  el('fallback').addEventListener('click', watch);
+  window.addEventListener('hashchange', show);
+  show();
+}());
+</script>
+</body>
+</html>
